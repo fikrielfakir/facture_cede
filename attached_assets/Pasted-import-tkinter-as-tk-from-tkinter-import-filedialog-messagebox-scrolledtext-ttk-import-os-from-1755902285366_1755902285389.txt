@@ -1,0 +1,939 @@
+import tkinter as tk
+from tkinter import filedialog, messagebox, scrolledtext, ttk
+import os
+from openpyxl import load_workbook
+import random
+import sqlite3
+import json
+
+# Constants
+COLUMN_A = 'A'
+COLUMN_B = 'B'
+COLUMN_C = 'C'
+COLUMN_H = 'H'
+COLUMN_G = 'G'
+COLUMN_E = 'E'
+COLUMN_F = 'F'
+COLUMN_D = 'D'
+DATABASE_FILE = "references.db"
+CONFIG_FILE = "config.json"
+
+# Default configuration
+DEFAULT_CONFIG = {
+    "pu_20x20": 50.0,
+    "pu_25x40": 50.0,
+    "pu_25x50": 50.0,
+    "boxes_20x20": 1.4,
+    "boxes_25x40": 1.5,
+    "boxes_25x50": 1.5,
+    "large_threshold": 400500,
+    "small_threshold": 20000,
+    "min_lines": 1,
+    "max_lines": 5,
+    "large_multiplier": 2,
+    "small_proportion_min": 0.2,
+    "small_proportion_max": 0.4,
+    "large_proportion_min": 0.4,
+    "large_proportion_max": 0.6
+}
+
+# Global configuration variable
+app_config = DEFAULT_CONFIG.copy()
+log_area = None  # Will be initialized when UI is created
+
+# Safe logging function that handles cases where log_area might not exist yet
+def safe_log(message):
+    if log_area is not None:
+        try:
+            log_area.insert(tk.END, message + "\n")
+            log_area.yview(tk.END)
+        except:
+            print(f"Log: {message}")  # Fallback to console
+    else:
+        print(f"Log: {message}")  # Fallback to console during initialization
+
+# Configuration management
+def load_config():
+    global app_config
+    try:
+        if os.path.exists(CONFIG_FILE):
+            with open(CONFIG_FILE, 'r') as f:
+                loaded_config = json.load(f)
+                app_config.update(loaded_config)
+            safe_log("Configuration loaded successfully")
+        else:
+            save_config()
+            safe_log("Default configuration created")
+    except Exception as e:
+        safe_log(f"Error loading config: {str(e)}")
+        app_config = DEFAULT_CONFIG.copy()
+
+def save_config():
+    try:
+        with open(CONFIG_FILE, 'w') as f:
+            json.dump(app_config, f, indent=4)
+        safe_log("Configuration saved successfully")
+    except Exception as e:
+        safe_log(f"Error saving config: {str(e)}")
+
+def reset_config():
+    global app_config
+    app_config = DEFAULT_CONFIG.copy()
+    save_config()
+    update_config_ui()
+    safe_log("Configuration reset to defaults")
+
+def update_config_ui():
+    """Update the configuration UI with current values"""
+    entry_pu_20x20.delete(0, tk.END)
+    entry_pu_20x20.insert(0, str(app_config["pu_20x20"]))
+    
+    entry_pu_25x40.delete(0, tk.END)
+    entry_pu_25x40.insert(0, str(app_config["pu_25x40"]))
+    
+    entry_pu_25x50.delete(0, tk.END)
+    entry_pu_25x50.insert(0, str(app_config["pu_25x50"]))
+    
+    entry_boxes_20x20.delete(0, tk.END)
+    entry_boxes_20x20.insert(0, str(app_config["boxes_20x20"]))
+    
+    entry_boxes_25x40.delete(0, tk.END)
+    entry_boxes_25x40.insert(0, str(app_config["boxes_25x40"]))
+    
+    entry_boxes_25x50.delete(0, tk.END)
+    entry_boxes_25x50.insert(0, str(app_config["boxes_25x50"]))
+    
+    entry_large_threshold.delete(0, tk.END)
+    entry_large_threshold.insert(0, str(app_config["large_threshold"]))
+    
+    entry_small_threshold.delete(0, tk.END)
+    entry_small_threshold.insert(0, str(app_config["small_threshold"]))
+    
+    entry_min_lines.delete(0, tk.END)
+    entry_min_lines.insert(0, str(app_config["min_lines"]))
+    
+    entry_max_lines.delete(0, tk.END)
+    entry_max_lines.insert(0, str(app_config["max_lines"]))
+    
+    entry_large_multiplier.delete(0, tk.END)
+    entry_large_multiplier.insert(0, str(app_config["large_multiplier"]))
+
+def apply_config():
+    """Apply configuration changes from UI"""
+    try:
+        app_config["pu_20x20"] = float(entry_pu_20x20.get())
+        app_config["pu_25x40"] = float(entry_pu_25x40.get())
+        app_config["pu_25x50"] = float(entry_pu_25x50.get())
+        app_config["boxes_20x20"] = float(entry_boxes_20x20.get())
+        app_config["boxes_25x40"] = float(entry_boxes_25x40.get())
+        app_config["boxes_25x50"] = float(entry_boxes_25x50.get())
+        app_config["large_threshold"] = float(entry_large_threshold.get())
+        app_config["small_threshold"] = float(entry_small_threshold.get())
+        app_config["min_lines"] = int(entry_min_lines.get())
+        app_config["max_lines"] = int(entry_max_lines.get())
+        app_config["large_multiplier"] = float(entry_large_multiplier.get())
+        
+        save_config()
+        messagebox.showinfo("Success", "Configuration applied successfully!")
+        safe_log("Configuration applied and saved")
+    except ValueError as e:
+        messagebox.showerror("Error", f"Invalid value entered: {str(e)}")
+    except Exception as e:
+        messagebox.showerror("Error", f"Error applying configuration: {str(e)}")
+
+# Initialize SQLite database
+def initialize_database():
+    conn = sqlite3.connect(DATABASE_FILE)
+    cursor = conn.cursor()
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS ref_items (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            ref_type TEXT NOT NULL,
+            ref_value TEXT NOT NULL
+        )
+    ''')
+    conn.commit()
+    conn.close()
+
+# Load references from the database
+def load_references():
+    conn = sqlite3.connect(DATABASE_FILE)
+    cursor = conn.cursor()
+    cursor.execute("SELECT ref_type, ref_value FROM ref_items")
+    rows = cursor.fetchall()
+    conn.close()
+    REF_20x20 = []
+    REF_25x40 = []
+    REF_25x50 = []
+    for ref_type, ref_value in rows:
+        if ref_type == "20x20":
+            REF_20x20.append(ref_value)
+        elif ref_type == "25x40":
+            REF_25x40.append(ref_value)
+        elif ref_type == "25x50":
+            REF_25x50.append(ref_value)
+    return REF_20x20, REF_25x40, REF_25x50
+
+# Function to convert numbers to French words
+def number_to_words_french(number):
+    """
+    Convert a number (including decimals) to its French word representation.
+    """
+    units = ["", "un", "deux", "trois", "quatre", "cinq", "six", "sept", "huit", "neuf"]
+    teens = ["dix", "onze", "douze", "treize", "quatorze", "quinze", "seize", "dix-sept", "dix-huit", "dix-neuf"]
+    tens = ["", "dix", "vingt", "trente", "quarante", "cinquante", "soixante", "soixante-dix", "quatre-vingt", "quatre-vingt-dix"]
+
+    if number == 0:
+        return "zéro"
+
+    words = []
+    
+    # Handle decimals
+    if isinstance(number, float):
+        integer_part = int(number)
+        decimal_part = round((number - integer_part) * 100)
+        words.append(number_to_words_french(integer_part))
+        if decimal_part > 0:
+            words.append("virgule")
+            words.append(number_to_words_french(decimal_part))
+        return " ".join(words)
+
+    # Handle billions
+    if number >= 1_000_000_000:
+        billion_part = number // 1_000_000_000
+        if billion_part == 1:
+            words.append("un milliard")
+        else:
+            words.append(number_to_words_french(billion_part) + " milliards")
+        number %= 1_000_000_000
+
+    # Handle millions
+    if number >= 1_000_000:
+        million_part = number // 1_000_000
+        if million_part == 1:
+            words.append("un million")
+        else:
+            words.append(number_to_words_french(million_part) + " millions")
+        number %= 1_000_000
+
+    # Handle thousands
+    if number >= 1000:
+        thousand_part = number // 1000
+        if thousand_part == 1:
+            words.append("mille")
+        else:
+            words.append(number_to_words_french(thousand_part) + " mille")
+        number %= 1000
+
+    # Handle hundreds
+    if number >= 100:
+        hundred_part = number // 100
+        if hundred_part == 1:
+            words.append("cent")
+        else:
+            words.append(units[hundred_part] + " cent")
+        number %= 100
+        if number == 0 and hundred_part > 1:
+            words[-1] += "s"
+
+    # Handle tens and units
+    if number >= 20:
+        ten_part = number // 10
+        unit_part = number % 10
+
+        if ten_part == 7:
+            words.append("soixante")
+            words.append(teens[unit_part])
+        elif ten_part == 9:
+            words.append("quatre-vingt")
+            words.append(teens[unit_part])
+        else:
+            words.append(tens[ten_part])
+            if unit_part == 1 and ten_part not in [8]:
+                words.append("et un")
+            elif unit_part > 0:
+                words.append(units[unit_part])
+
+        if ten_part == 8 and unit_part == 0:
+            words[-1] += "s"
+
+    elif number >= 10:
+        words.append(teens[number - 10])
+    elif number > 0:
+        words.append(units[number])
+
+    return " ".join(words)
+
+# Get sheet names from workbook
+def get_sheet_names(file_path):
+    try:
+        wb = load_workbook(file_path, read_only=True)
+        return wb.sheetnames
+    except Exception as e:
+        log(f"Error getting sheet names: {str(e)}")
+        return []
+
+# Get family-specific values
+def get_family_values(family):
+    """Get PU and box values for a specific family"""
+    if family == "20x20":
+        return app_config["pu_20x20"], app_config["boxes_20x20"]
+    elif family == "25X40":
+        return app_config["pu_25x40"], app_config["boxes_25x40"]
+    else:  # 25X50
+        return app_config["pu_25x50"], app_config["boxes_25x50"]
+
+# Main model generation function
+def generate_models():
+    input_file = entry_input.get()
+    template_file = entry_template.get()
+    output_folder = entry_output.get()
+    start_row = int(entry_start_row.get())
+    selected_refs = listbox_ref.curselection()
+    num_digits = int(entry_digits.get())
+    sheet_option = sheet_var.get()
+    specific_sheet = sheet_dropdown.get() if sheet_option == "specific" else None
+    
+    if not all([input_file, template_file, output_folder]):
+        messagebox.showerror("Error", "Please fill all fields!")
+        return
+    if not selected_refs:
+        messagebox.showerror("Error", "Please select at least one reference type!")
+        return
+    if num_digits <= 0:
+        messagebox.showerror("Error", "Number of digits must be greater than 0!")
+        return
+
+    try:
+        wb = load_workbook(input_file, data_only=True)
+        sheets_to_process = []
+        
+        if sheet_option == "active":
+            sheets_to_process = [wb.active]
+            log(f"Processing active sheet: {wb.active.title}")
+        elif sheet_option == "specific" and specific_sheet:
+            if specific_sheet in wb.sheetnames:
+                sheets_to_process = [wb[specific_sheet]]
+                log(f"Processing specific sheet: {specific_sheet}")
+            else:
+                messagebox.showerror("Error", f"Sheet '{specific_sheet}' not found!")
+                return
+        elif sheet_option == "all":
+            sheets_to_process = [wb[name] for name in wb.sheetnames]
+            log(f"Processing all {len(sheets_to_process)} sheets")
+        else:
+            messagebox.showerror("Error", "Invalid sheet selection!")
+            return
+
+        REF_20x20, REF_25x40, REF_25x50 = load_references()
+        refs_to_use = []
+        for idx in selected_refs:
+            ref_type = listbox_ref.get(idx)
+            if ref_type == "20x20":
+                refs_to_use.extend(REF_20x20)
+            elif ref_type == "25x40":
+                refs_to_use.extend(REF_25x40)
+            elif ref_type == "25x50":
+                refs_to_use.extend(REF_25x50)
+        
+        if not refs_to_use:
+            messagebox.showwarning("Warning", "No references found - using defaults")
+
+        total_processed = 0
+        total_models = 0
+        
+        for ws in sheets_to_process:
+            log(f"Processing sheet: {ws.title}")
+            net_values = []
+            h_values = []
+            a_values = []
+            b_values = []
+            c_values = []
+            e_values = []
+            f_values = []
+            d_values = []
+            rows_found = 0
+            
+            for row in range(start_row, ws.max_row + 1):
+                g_val = ws[f'{COLUMN_G}{row}'].value if ws[f'{COLUMN_G}{row}'].value is not None else 0
+                h_val = ws[f'{COLUMN_H}{row}'].value if ws[f'{COLUMN_H}{row}'].value is not None else ""
+                a_val = ws[f'{COLUMN_A}{row}'].value if ws[f'{COLUMN_A}{row}'].value is not None else ""
+                b_val = ws[f'{COLUMN_B}{row}'].value if ws[f'{COLUMN_B}{row}'].value is not None else ""
+                c_val = ws[f'{COLUMN_C}{row}'].value if ws[f'{COLUMN_C}{row}'].value is not None else ""
+                e_val = ws[f'{COLUMN_E}{row}'].value if ws[f'{COLUMN_E}{row}'].value is not None else ""
+                f_val = ws[f'{COLUMN_F}{row}'].value if ws[f'{COLUMN_F}{row}'].value is not None else ""
+                d_val = ws[f'{COLUMN_D}{row}'].value if ws[f'{COLUMN_D}{row}'].value is not None else ""
+
+                net_values.append(g_val)
+                h_values.append(h_val)
+                a_values.append(a_val)
+                b_values.append(b_val)
+                c_values.append(c_val)
+                e_values.append(e_val)
+                f_values.append(f_val)
+                d_values.append(d_val)
+                rows_found += 1
+
+            log(f"Found {rows_found} valid rows")
+            total_processed += rows_found
+            
+            if not net_values:
+                log(f"No data in sheet '{ws.title}', skipping")
+                continue
+
+            models_generated = 0
+            
+            for idx, data in enumerate(zip(net_values, h_values, b_values, a_values, c_values, e_values, f_values, d_values)):
+                try:
+                    if len(data) < 8:
+                        log(f"Skipping row {idx + start_row} due to insufficient data")
+                        continue
+                    
+                    new_wb = load_workbook(template_file)
+                    new_ws = new_wb.active
+                    
+                    # Date formatting
+                    a_val = data[3]
+                    try:
+                        if hasattr(a_val, 'strftime'):
+                            formatted_date = a_val.strftime("%Y%m")
+                            formatted_date2 = a_val.strftime("%m")
+                            date_display = a_val.strftime("%d/%m/%Y")
+                        else:
+                            cleaned = str(a_val).replace('/', '').replace('-', '')
+                            formatted_date = cleaned[-8:-4] + cleaned[-4:-2]
+                            formatted_date2 = cleaned[-8:-4] + cleaned[-4:-2]
+                            date_display = f"{cleaned[-8:-6]}/{cleaned[-6:-4]}/{cleaned[-4:]}"
+                    except:
+                        formatted_date = "000000"
+                        formatted_date2 = "00"
+                        date_display = "00/00/0000"
+
+                    # D column formatting
+                    try:
+                        d_val = int(float(data[7]))
+                        d_padded = f"{d_val:0{num_digits}d}"
+                    except:
+                        d_padded = "0" * num_digits
+
+                    c19_value = f"{formatted_date}{d_padded}"
+                    new_ws['C19'] = c19_value
+                    new_ws.merge_cells('E19:F19')
+                    new_ws['E19'] = date_display
+                    new_ws.merge_cells('H18:J18')
+                    new_ws['H18'] = data[1]
+                    new_ws['F53'] = f"{data[2]}: {data[4]}"
+                    
+                    # Amount processing with configurable thresholds
+                    try:
+                        net_amount = float(data[0])
+                    except:
+                        net_amount = 0.0
+                        
+                    if net_amount > app_config["large_threshold"]:
+                        large_value_multiplier = app_config["large_multiplier"]
+                    else:
+                        large_value_multiplier = 1
+                    
+                    # Adjust num_lines based on net_amount
+                    if net_amount <= app_config["small_threshold"]:
+                        num_lines = random.randint(app_config["min_lines"], app_config["min_lines"] + 1)
+                    else:
+                        num_lines = random.randint(2, app_config["max_lines"]) * large_value_multiplier
+                    
+                    avg = net_amount / num_lines if num_lines > 0 else 0
+                    total = 0
+                    
+                    used_refs = []
+                    pending_c_ref = None
+                    line_amounts = []
+                    
+                    for line_idx in range(num_lines):
+                        if pending_c_ref is not None:
+                            ref = pending_c_ref
+                            pending_c_ref = None
+                        else:
+                            available_refs = [r for r in refs_to_use if r not in used_refs]
+                            if not available_refs:
+                                available_refs = refs_to_use
+                            ref = random.choice(available_refs)
+                            if ref.endswith('C'):
+                                pending_c_ref = ref[:-1]
+
+                        used_refs.append(ref)
+
+                        # Determine the tile family
+                        if ref in REF_20x20:
+                            family = "20x20"
+                        elif ref in REF_25x40:
+                            family = "25X40"
+                        else:
+                            family = "25X50"
+
+                        # Get family-specific values from configuration
+                        pu, box_ratio = get_family_values(family)
+
+                        # Calculate the amount
+                        if line_idx == num_lines - 1:
+                            amount = net_amount - total
+                        else:
+                            remaining = net_amount - total
+                            if num_lines > 2:
+                                proportion = random.uniform(app_config["small_proportion_min"], app_config["small_proportion_max"])
+                            else:
+                                proportion = random.uniform(app_config["large_proportion_min"], app_config["large_proportion_max"])
+                            amount = remaining * proportion
+
+                        # Calculate quantity
+                        qty = amount / pu
+
+                        # Calculate number of boxes using configured ratio
+                        caisses = round(qty / box_ratio)
+
+                        total += amount
+                        line_amounts.append(amount)
+
+                        log(f"Line {line_idx + 1}: REF={ref}, Family={family}, PU={pu}, Amount={amount:.2f}, Qty={qty:.2f}, Caisses={caisses}")
+
+                        # Add values to Excel
+                        row_num = 24 + line_idx
+                        new_ws[f'B{row_num}'] = ref
+                        new_ws[f'D{row_num}'] = "CARREAU DE MUR"
+                        new_ws[f'E{row_num}'] = family
+                        new_ws[f'F{row_num}'] = "STANDARD"
+                        new_ws[f'I{row_num}'] = pu
+                        new_ws[f'J{row_num}'] = round(amount)
+                    
+                    # Correction logic remains the same
+                    rate_difference = net_amount - total
+                    log(f"Net amount: {net_amount:.2f}, Calculated total: {total:.2f}")
+                    if abs(rate_difference) > 0.01:
+                        log(f"Correction needed: {rate_difference:.2f}")
+                        
+                        if len(line_amounts) > 0:
+                            total_corrected = 0
+                            for line_idx, original_amount in enumerate(line_amounts):
+                                proportion = original_amount / total if total > 0 else 1/len(line_amounts)
+                                correction = rate_difference * proportion
+                                new_amount = original_amount + correction
+                                row_num = 24 + line_idx
+                                new_ws[f'J{row_num}'] = f"{round(new_amount, 2):.2f}".replace(",", "")
+                                total_corrected += new_amount
+                                log(f"Line {line_idx + 1} adjusted: {original_amount:.2f} -> {new_amount:.2f}")
+                            
+                            if abs(total_corrected - net_amount) > 0.01:
+                                final_adjustment = net_amount - total_corrected
+                                last_line = 24 + (len(line_amounts) - 1)
+                                last_amount = float(new_ws[f'J{last_line}'].value.replace(',', '.'))
+                                final_amount = last_amount + final_adjustment
+                                new_ws[f'J{last_line}'] = f"{round(final_amount, 2):.2f}".replace(",", "")
+                                log(f"Final adjustment to last line: {last_amount:.2f} -> {final_amount:.2f}")
+                                total_corrected += final_adjustment
+                            
+                            total = total_corrected
+                    
+                    # Final totals
+                    new_ws['J47'] = round(total, 2)
+                    new_ws['F47'] = round(float(data[5]), 2)
+                    new_ws['I47'] = round(float(data[6]), 2)
+                    new_ws['C51'] = number_to_words_french(int(total)).upper()+" DIRHAMS"
+                    
+                    # Save file
+                    safe_name = f"{formatted_date2}{d_padded.strip()} {data[1].strip()}.xlsx"
+                    safe_name = safe_name.replace(":", "_").replace("/", "_").replace("\\", "_")
+                    new_wb.save(os.path.join(output_folder, safe_name))
+                    models_generated += 1
+                    total_models += 1
+                    
+                    if models_generated % 10 == 0:
+                        log(f"Generated {models_generated} models from {ws.title}")
+                except Exception as e:
+                    log(f"Error processing row {idx + start_row}: {str(e)}")
+                    continue
+            
+            log(f"Finished sheet '{ws.title}' with {models_generated} models")
+
+        log(f"Processing complete! Total rows: {total_processed}, Models: {total_models}")
+        messagebox.showinfo("Success", f"Generated {total_models} models from {len(sheets_to_process)} sheets")
+    except Exception as e:
+        log(f"Critical error: {str(e)}")
+        messagebox.showerror("Error", str(e))
+
+# UI functions
+def update_sheet_list(*args):
+    input_file = entry_input.get()
+    if os.path.exists(input_file):
+        sheet_names = get_sheet_names(input_file)
+        sheet_dropdown['values'] = sheet_names
+        if sheet_names:
+            sheet_dropdown.current(0)
+        sheet_dropdown.config(state="readonly" if sheet_var.get() == "specific" else "disabled")
+    else:
+        sheet_dropdown['values'] = []
+        sheet_dropdown.config(state="disabled")
+
+def toggle_sheet_dropdown(*args):
+    sheet_dropdown.config(state="readonly" if sheet_var.get() == "specific" else "disabled")
+
+def add_reference():
+    ref_type = combobox_ref_type.get()
+    new_ref = entry_new_ref.get()
+    if not ref_type or not new_ref:
+        messagebox.showerror("Error", "Please fill all fields!")
+        return
+    conn = sqlite3.connect(DATABASE_FILE)
+    cursor = conn.cursor()
+    cursor.execute("INSERT INTO ref_items (ref_type, ref_value) VALUES (?, ?)", (ref_type, new_ref))
+    conn.commit()
+    conn.close()
+    log(f"Added {new_ref} to {ref_type}")
+    entry_new_ref.delete(0, tk.END)
+
+def remove_reference():
+    ref_type = combobox_ref_type.get()
+    ref_to_remove = entry_remove_ref.get()
+    if not ref_type or not ref_to_remove:
+        messagebox.showerror("Error", "Please fill all fields!")
+        return
+    conn = sqlite3.connect(DATABASE_FILE)
+    cursor = conn.cursor()
+    cursor.execute("DELETE FROM ref_items WHERE ref_type = ? AND ref_value = ?", (ref_type, ref_to_remove))
+    conn.commit()
+    conn.close()
+    log(f"Removed {ref_to_remove} from {ref_type}")
+    entry_remove_ref.delete(0, tk.END)
+
+def show_references():
+    conn = sqlite3.connect(DATABASE_FILE)
+    cursor = conn.cursor()
+    cursor.execute("SELECT ref_type, ref_value FROM ref_items")
+    rows = cursor.fetchall()
+    conn.close()
+    
+    ref_window = tk.Toplevel(root)
+    ref_window.title("References Overview")
+    ref_text = scrolledtext.ScrolledText(ref_window, width=80, height=20)
+    ref_text.pack(padx=10, pady=10)
+    
+    ref_by_type = {"20x20": [], "25x40": [], "25x50": []}
+    for ref_type, value in rows:
+        if ref_type in ref_by_type:
+            ref_by_type[ref_type].append(value)
+    
+    for ref_type, values in ref_by_type.items():
+        ref_text.insert(tk.END, f"=== {ref_type} ===\n")
+        ref_text.insert(tk.END, "\n".join(values) if values else "No references\n")
+        ref_text.insert(tk.END, "\n\n")
+
+def log(message):
+    safe_log(message)
+
+def browse_file(entry):
+    filename = filedialog.askopenfilename(filetypes=[("Excel files", "*.xlsx")])
+    if filename:
+        entry.delete(0, tk.END)
+        entry.insert(0, filename)
+
+def browse_folder(entry):
+    foldername = filedialog.askdirectory()
+    if foldername:
+        entry.delete(0, tk.END)
+        entry.insert(0, foldername)
+
+def export_references():
+    export_file = filedialog.asksaveasfilename(defaultextension=".txt")
+    if not export_file:
+        return
+    conn = sqlite3.connect(DATABASE_FILE)
+    cursor = conn.cursor()
+    cursor.execute("SELECT ref_type, ref_value FROM ref_items ORDER BY ref_type, ref_value")
+    rows = cursor.fetchall()
+    conn.close()
+    
+    try:
+        with open(export_file, 'w') as f:
+            current_type = None
+            for ref_type, value in rows:
+                if ref_type != current_type:
+                    f.write(f"\n=== {ref_type} ===\n")
+                    current_type = ref_type
+                f.write(f"{value}\n")
+        log(f"Exported references to {export_file}")
+    except Exception as e:
+        log(f"Export error: {str(e)}")
+        messagebox.showerror("Error", str(e))
+
+def import_references():
+    import_file = filedialog.askopenfilename(filetypes=[("Text files", "*.txt")])
+    if not import_file:
+        return
+    try:
+        with open(import_file, 'r') as f:
+            lines = f.readlines()
+        conn = sqlite3.connect(DATABASE_FILE)
+        cursor = conn.cursor()
+        current_type = None
+        for line in lines:
+            line = line.strip()
+            if line.startswith("==="):
+                current_type = line.strip("= ").strip()
+            elif current_type and line:
+                cursor.execute("INSERT INTO ref_items (ref_type, ref_value) VALUES (?, ?)", 
+                              (current_type, line))
+        conn.commit()
+        conn.close()
+        log(f"Imported references from {import_file}")
+    except Exception as e:
+        log(f"Import error: {str(e)}")
+        messagebox.showerror("Error", str(e))
+
+def clear_log():
+    if log_area is not None:
+        log_area.delete(1.0, tk.END)
+        log("Log cleared")
+    else:
+        print("Log cleared")
+
+def export_config():
+    export_file = filedialog.asksaveasfilename(defaultextension=".json", filetypes=[("JSON files", "*.json")])
+    if export_file:
+        try:
+            with open(export_file, 'w') as f:
+                json.dump(app_config, f, indent=4)
+            log(f"Configuration exported to {export_file}")
+            messagebox.showinfo("Success", "Configuration exported successfully!")
+        except Exception as e:
+            log(f"Export error: {str(e)}")
+            messagebox.showerror("Error", str(e))
+
+def import_config():
+    import_file = filedialog.askopenfilename(filetypes=[("JSON files", "*.json")])
+    if import_file:
+        try:
+            with open(import_file, 'r') as f:
+                imported_config = json.load(f)
+            
+            # Validate imported configuration
+            for key in DEFAULT_CONFIG.keys():
+                if key not in imported_config:
+                    imported_config[key] = DEFAULT_CONFIG[key]
+            
+            global app_config
+            app_config = imported_config
+            save_config()
+            update_config_ui()
+            log(f"Configuration imported from {import_file}")
+            messagebox.showinfo("Success", "Configuration imported successfully!")
+        except Exception as e:
+            log(f"Import error: {str(e)}")
+            messagebox.showerror("Error", str(e))
+
+# Main UI setup
+initialize_database()
+
+root = tk.Tk()
+root.title("Excel Model Generator - Optimized")
+root.geometry("900x800")
+
+notebook = ttk.Notebook(root)
+notebook.pack(fill='both', expand=True, padx=10, pady=10)
+
+# Generator Tab
+generator_tab = ttk.Frame(notebook)
+notebook.add(generator_tab, text='Generator')
+
+# Input file
+tk.Label(generator_tab, text="Releve de Fac:").grid(row=0, column=0, padx=5, pady=5, sticky='w')
+entry_input = tk.Entry(generator_tab, width=50)
+entry_input.grid(row=0, column=1, padx=5, pady=5)
+tk.Button(generator_tab, text="Browse", command=lambda: browse_file(entry_input)).grid(row=0, column=2, padx=5, pady=5)
+tk.Button(generator_tab, text="Load Sheets", command=update_sheet_list).grid(row=0, column=3, padx=5, pady=5)
+
+# Template file
+tk.Label(generator_tab, text="Model Fact:").grid(row=1, column=0, padx=5, pady=5, sticky='w')
+entry_template = tk.Entry(generator_tab, width=50)
+entry_template.grid(row=1, column=1, padx=5, pady=5)
+tk.Button(generator_tab, text="Browse", command=lambda: browse_file(entry_template)).grid(row=1, column=2, padx=5, pady=5)
+
+# Output folder
+tk.Label(generator_tab, text="Output Folder:").grid(row=2, column=0, padx=5, pady=5, sticky='w')
+entry_output = tk.Entry(generator_tab, width=50)
+entry_output.grid(row=2, column=1, padx=5, pady=5)
+tk.Button(generator_tab, text="Browse", command=lambda: browse_folder(entry_output)).grid(row=2, column=2, padx=5, pady=5)
+
+# Starting row
+tk.Label(generator_tab, text="Starting Row:").grid(row=3, column=0, padx=5, pady=5, sticky='w')
+entry_start_row = tk.Entry(generator_tab, width=50)
+entry_start_row.grid(row=3, column=1, padx=5, pady=5)
+entry_start_row.insert(0, "8")
+
+# Number of digits
+tk.Label(generator_tab, text="Number of Digits:").grid(row=4, column=0, padx=5, pady=5, sticky='w')
+entry_digits = tk.Entry(generator_tab, width=50)
+entry_digits.grid(row=4, column=1, padx=5, pady=5)
+entry_digits.insert(0, "3")
+
+# Sheet selection
+tk.Label(generator_tab, text="Sheet Selection:").grid(row=5, column=0, padx=5, pady=5, sticky='w')
+sheet_selection_frame = tk.Frame(generator_tab)
+sheet_selection_frame.grid(row=5, column=1, padx=5, pady=5, sticky='w')
+sheet_var = tk.StringVar(value="active")
+tk.Radiobutton(sheet_selection_frame, text="Active Sheet", variable=sheet_var, value="active").pack(side=tk.LEFT)
+tk.Radiobutton(sheet_selection_frame, text="Specific Sheet:", variable=sheet_var, value="specific").pack(side=tk.LEFT)
+sheet_dropdown = ttk.Combobox(sheet_selection_frame, width=30, state="disabled")
+sheet_dropdown.pack(side=tk.LEFT, padx=5)
+tk.Radiobutton(sheet_selection_frame, text="All Sheets", variable=sheet_var, value="all").pack(side=tk.LEFT, padx=5)
+
+# Reference selection
+tk.Label(generator_tab, text="Select Reference(s):").grid(row=6, column=0, padx=5, pady=5, sticky='w')
+listbox_ref = tk.Listbox(generator_tab, selectmode=tk.MULTIPLE, height=3, width=50)
+listbox_ref.grid(row=6, column=1, padx=5, pady=5)
+for ref_type in ["20x20", "25x40", "25x50"]:
+    listbox_ref.insert(tk.END, ref_type)
+
+# Generate button
+generate_button = tk.Button(generator_tab, text="Generate Models", command=generate_models, bg="#4CAF50", fg="white", height=2)
+generate_button.grid(row=7, column=1, padx=5, pady=15, sticky='ew')
+
+# References Tab
+references_tab = ttk.Frame(notebook)
+notebook.add(references_tab, text='References')
+
+# Add reference
+tk.Label(references_tab, text="Reference Type:").grid(row=0, column=0, padx=5, pady=5, sticky='w')
+combobox_ref_type = ttk.Combobox(references_tab, values=["20x20", "25x40", "25x50"], width=47)
+combobox_ref_type.grid(row=0, column=1, padx=5, pady=5)
+combobox_ref_type.set("20x20")
+tk.Label(references_tab, text="New Reference:").grid(row=1, column=0, padx=5, pady=5, sticky='w')
+entry_new_ref = tk.Entry(references_tab, width=50)
+entry_new_ref.grid(row=1, column=1, padx=5, pady=5)
+tk.Button(references_tab, text="Add Reference", command=add_reference).grid(row=1, column=2, padx=5, pady=5)
+
+# Remove reference
+tk.Label(references_tab, text="Remove Reference:").grid(row=2, column=0, padx=5, pady=5, sticky='w')
+entry_remove_ref = tk.Entry(references_tab, width=50)
+entry_remove_ref.grid(row=2, column=1, padx=5, pady=5)
+tk.Button(references_tab, text="Remove Reference", command=remove_reference).grid(row=2, column=2, padx=5, pady=5)
+
+# Show references
+tk.Button(references_tab, text="Show References", command=show_references).grid(row=3, column=0, padx=5, pady=15, sticky='ew')
+
+# Export/Import
+tk.Button(references_tab, text="Export References", command=export_references).grid(row=3, column=1, padx=5, pady=5, sticky='w')
+tk.Button(references_tab, text="Import References", command=import_references).grid(row=3, column=1, padx=5, pady=5, sticky='e')
+
+# Configuration Tab
+config_tab = ttk.Frame(notebook)
+notebook.add(config_tab, text='Configuration')
+
+# Create a scrollable frame for configuration
+config_canvas = tk.Canvas(config_tab)
+config_scrollbar = ttk.Scrollbar(config_tab, orient="vertical", command=config_canvas.yview)
+config_scrollable_frame = ttk.Frame(config_canvas)
+
+config_scrollable_frame.bind(
+    "<Configure>",
+    lambda e: config_canvas.configure(scrollregion=config_canvas.bbox("all"))
+)
+
+config_canvas.create_window((0, 0), window=config_scrollable_frame, anchor="nw")
+config_canvas.configure(yscrollcommand=config_scrollbar.set)
+
+# Unit Prices Section
+prices_frame = ttk.LabelFrame(config_scrollable_frame, text="Unit Prices (PU)", padding="10")
+prices_frame.grid(row=0, column=0, columnspan=2, padx=10, pady=5, sticky='ew')
+
+tk.Label(prices_frame, text="20x20 PU:").grid(row=0, column=0, padx=5, pady=5, sticky='w')
+entry_pu_20x20 = tk.Entry(prices_frame, width=20)
+entry_pu_20x20.grid(row=0, column=1, padx=5, pady=5)
+
+tk.Label(prices_frame, text="25x40 PU:").grid(row=1, column=0, padx=5, pady=5, sticky='w')
+entry_pu_25x40 = tk.Entry(prices_frame, width=20)
+entry_pu_25x40.grid(row=1, column=1, padx=5, pady=5)
+
+tk.Label(prices_frame, text="25x50 PU:").grid(row=2, column=0, padx=5, pady=5, sticky='w')
+entry_pu_25x50 = tk.Entry(prices_frame, width=20)
+entry_pu_25x50.grid(row=2, column=1, padx=5, pady=5)
+
+# Box Ratios Section
+boxes_frame = ttk.LabelFrame(config_scrollable_frame, text="Box Calculation Ratios", padding="10")
+boxes_frame.grid(row=1, column=0, columnspan=2, padx=10, pady=5, sticky='ew')
+
+tk.Label(boxes_frame, text="20x20 Box Ratio:").grid(row=0, column=0, padx=5, pady=5, sticky='w')
+entry_boxes_20x20 = tk.Entry(boxes_frame, width=20)
+entry_boxes_20x20.grid(row=0, column=1, padx=5, pady=5)
+
+tk.Label(boxes_frame, text="25x40 Box Ratio:").grid(row=1, column=0, padx=5, pady=5, sticky='w')
+entry_boxes_25x40 = tk.Entry(boxes_frame, width=20)
+entry_boxes_25x40.grid(row=1, column=1, padx=5, pady=5)
+
+tk.Label(boxes_frame, text="25x50 Box Ratio:").grid(row=2, column=0, padx=5, pady=5, sticky='w')
+entry_boxes_25x50 = tk.Entry(boxes_frame, width=20)
+entry_boxes_25x50.grid(row=2, column=1, padx=5, pady=5)
+
+# Thresholds Section
+thresholds_frame = ttk.LabelFrame(config_scrollable_frame, text="Amount Thresholds", padding="10")
+thresholds_frame.grid(row=2, column=0, columnspan=2, padx=10, pady=5, sticky='ew')
+
+tk.Label(thresholds_frame, text="Large Amount Threshold:").grid(row=0, column=0, padx=5, pady=5, sticky='w')
+entry_large_threshold = tk.Entry(thresholds_frame, width=20)
+entry_large_threshold.grid(row=0, column=1, padx=5, pady=5)
+
+tk.Label(thresholds_frame, text="Small Amount Threshold:").grid(row=1, column=0, padx=5, pady=5, sticky='w')
+entry_small_threshold = tk.Entry(thresholds_frame, width=20)
+entry_small_threshold.grid(row=1, column=1, padx=5, pady=5)
+
+# Line Generation Section
+lines_frame = ttk.LabelFrame(config_scrollable_frame, text="Line Generation Settings", padding="10")
+lines_frame.grid(row=3, column=0, columnspan=2, padx=10, pady=5, sticky='ew')
+
+tk.Label(lines_frame, text="Minimum Lines:").grid(row=0, column=0, padx=5, pady=5, sticky='w')
+entry_min_lines = tk.Entry(lines_frame, width=20)
+entry_min_lines.grid(row=0, column=1, padx=5, pady=5)
+
+tk.Label(lines_frame, text="Maximum Lines:").grid(row=1, column=0, padx=5, pady=5, sticky='w')
+entry_max_lines = tk.Entry(lines_frame, width=20)
+entry_max_lines.grid(row=1, column=1, padx=5, pady=5)
+
+tk.Label(lines_frame, text="Large Amount Multiplier:").grid(row=2, column=0, padx=5, pady=5, sticky='w')
+entry_large_multiplier = tk.Entry(lines_frame, width=20)
+entry_large_multiplier.grid(row=2, column=1, padx=5, pady=5)
+
+# Configuration Buttons
+config_buttons_frame = ttk.Frame(config_scrollable_frame)
+config_buttons_frame.grid(row=4, column=0, columnspan=2, padx=10, pady=20, sticky='ew')
+
+tk.Button(config_buttons_frame, text="Apply Configuration", command=apply_config, bg="#4CAF50", fg="white").pack(side=tk.LEFT, padx=5)
+tk.Button(config_buttons_frame, text="Reset to Defaults", command=reset_config, bg="#f44336", fg="white").pack(side=tk.LEFT, padx=5)
+tk.Button(config_buttons_frame, text="Export Config", command=export_config).pack(side=tk.LEFT, padx=5)
+tk.Button(config_buttons_frame, text="Import Config", command=import_config).pack(side=tk.LEFT, padx=5)
+
+# Pack the canvas and scrollbar
+config_canvas.pack(side="left", fill="both", expand=True)
+config_scrollbar.pack(side="right", fill="y")
+
+# Log area
+log_frame = ttk.Frame(root)
+log_frame.pack(fill='both', expand=True, padx=10, pady=5)
+
+log_header_frame = ttk.Frame(log_frame)
+log_header_frame.pack(fill='x', pady=(0, 5))
+tk.Label(log_header_frame, text="Log:").pack(side='left')
+tk.Button(log_header_frame, text="Clear Log", command=clear_log).pack(side='right')
+
+log_area = scrolledtext.ScrolledText(log_frame, width=80, height=15)
+log_area.pack(fill='both', expand=True)
+
+# Now that log_area is created, we can load the configuration and log properly
+load_config()
+
+# Bindings
+entry_input.bind("<FocusOut>", update_sheet_list)
+sheet_var.trace_add("write", toggle_sheet_dropdown)
+
+# Initialize configuration UI
+update_config_ui()
+
+log("Application started. Configuration loaded. Ready to generate models.")
+log(f"Current PU values - 20x20: {app_config['pu_20x20']}, 25x40: {app_config['pu_25x40']}, 25x50: {app_config['pu_25x50']}")
+root.mainloop()

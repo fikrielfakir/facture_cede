@@ -1,0 +1,17 @@
+{
+    "pu_20x20": 50.0,
+    "pu_25x40": 50.0,
+    "pu_25x50": 50.0,
+    "boxes_20x20": 1.4,
+    "boxes_25x40": 1.5,
+    "boxes_25x50": 1.5,
+    "large_threshold": 400500,
+    "small_threshold": 20000,
+    "min_lines": 1,
+    "max_lines": 5,
+    "large_multiplier": 2,
+    "small_proportion_min": 0.2,
+    "small_proportion_max": 0.4,
+    "large_proportion_min": 0.4,
+    "large_proportion_max": 0.6
+}
